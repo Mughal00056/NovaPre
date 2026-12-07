@@ -1,0 +1,6 @@
+{
+  "name": "Nova Editor",
+  "description": "Multi-track Android video editor with Media3 Transformer, real-time effects, audio mixing, voiceover recording, and customizable export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

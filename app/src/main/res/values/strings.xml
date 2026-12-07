@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Nova Editor</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_projects">Projects</string>
+    <string name="nav_presets">Presets</string>
+    <string name="nav_profile">Profile</string>
+    <string name="welcome_tag">WELCOME</string>
+    <string name="hero_title">Turn your ideas into reality.</string>
+    <string name="hero_subtitle">Pro editing in your pocket.</string>
+    <string name="new_composition">New composition</string>
+    <string name="ai_lab">AI Lab</string>
+    <string name="ai_lab_subtitle">Advanced tools to take your edits further.</string>
+    <string name="projects_card_subtitle">Open, organize and keep editing.</string>
+    <string name="your_projects">Your projects</string>
+    <string name="ai_tools">AI tools</string>
+    <string name="see_all">See all</string>
+    <string name="create_project">CREATE PROJECT</string>
+    <string name="export_video">Export video</string>
+</resources>
