@@ -12,6 +12,8 @@ import com.example.domain.model.AnimationType
 import com.example.domain.model.DrawingStroke
 import com.example.domain.model.ExportSettings
 import com.example.domain.model.FilterPreset
+import com.example.domain.model.KeyframeEvaluator
+import com.example.domain.model.LayerKeyframe
 import com.example.domain.model.LayerType
 import com.example.domain.model.PresetItem
 import com.example.domain.model.PreviewQuality
@@ -75,6 +77,17 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _copiedStyleClip = MutableStateFlow<TimelineClip?>(null)
     val copiedStyleClip: StateFlow<TimelineClip?> = _copiedStyleClip.asStateFlow()
+
+    private val _copiedEasingCurve = MutableStateFlow<List<Float>?>(null)
+    val copiedEasingCurve: StateFlow<List<Float>?> = _copiedEasingCurve.asStateFlow()
+
+    private val _savedPaletteColors = MutableStateFlow(
+        listOf(
+            0xFFEF4444L, 0xFFF59E0BL, 0xFFFFEA59L, 0xFF10E810L, 0xFF00F0E0L, 0xFF3B4CF5L, 0xFFD946EFL,
+            0xFFFFFFFFL, 0xFFB8BCC6L, 0xFF838793L, 0xFF454850L, 0xFF050508L, 0xFF60B8E8L, 0xFF8EC58BL
+        )
+    )
+    val savedPaletteColors: StateFlow<List<Long>> = _savedPaletteColors.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -433,7 +446,7 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         _selectedClipId.value = clip.id
     }
 
-    fun addShapeClip(shapeType: ShapeType, fillColorArgb: Long = 0xFF6F4BFFL) {
+    fun addShapeClip(shapeType: ShapeType, fillColorArgb: Long = 0xFFFFD140L) {
         val clip = TimelineClip(
             id = UUID.randomUUID().toString(),
             trackIndex = 2,
@@ -448,6 +461,179 @@ class NovaViewModel(application: Application) : AndroidViewModel(application) {
         )
         commitProjectEdit { proj -> proj.copy(clips = proj.clips + clip) }
         _selectedClipId.value = clip.id
+    }
+
+    fun addSavedColorToPalette(colorArgb: Long) {
+        if (colorArgb !in _savedPaletteColors.value) {
+            _savedPaletteColors.value = listOf(colorArgb) + _savedPaletteColors.value.take(20)
+            showMessage("Saved color swatch")
+        }
+    }
+
+    fun toggleKeyframeAtPlayhead() {
+        val clipId = _selectedClipId.value ?: return
+        val proj = _activeProject.value ?: return
+        val clip = proj.clips.firstOrNull { it.id == clipId } ?: return
+        val localMs = (_playheadMs.value - clip.timelineStartMs).coerceIn(0L, clip.durationMs)
+        val existingIdx = clip.keyframes.indexOfFirst { kotlin.math.abs(it.localTimeMs - localMs) <= 80L }
+
+        if (existingIdx >= 0) {
+            updateSelectedClip { c ->
+                c.copy(keyframes = c.keyframes.filterIndexed { idx, _ -> idx != existingIdx })
+            }
+            showMessage("Removed keyframe")
+        } else {
+            val evaluated = KeyframeEvaluator.evaluateAt(clip, _playheadMs.value)
+            val newKf = LayerKeyframe(
+                localTimeMs = localMs,
+                offsetX = evaluated.offsetX,
+                offsetY = evaluated.offsetY,
+                zDepth = evaluated.zDepth,
+                scaleX = evaluated.scaleX,
+                scaleY = evaluated.scaleY,
+                rotationDegrees = evaluated.rotationDegrees,
+                skewX = evaluated.skewX,
+                skewY = evaluated.skewY,
+                opacity = evaluated.opacity,
+                fillColorArgb = evaluated.fillColorArgb
+            )
+            updateSelectedClip { c ->
+                c.copy(keyframes = (c.keyframes + newKf).sortedBy { it.localTimeMs })
+            }
+            showMessage("Keyframe added")
+        }
+    }
+
+    fun updateClipPropertyWithKeyframeAwareness(transform: (TimelineClip) -> TimelineClip) {
+        val clipId = _selectedClipId.value ?: return
+        val proj = _activeProject.value ?: return
+        val clip = proj.clips.firstOrNull { it.id == clipId } ?: return
+        val localMs = (_playheadMs.value - clip.timelineStartMs).coerceIn(0L, clip.durationMs)
+        val updatedBase = transform(clip)
+
+        if (updatedBase.keyframes.isEmpty()) {
+            commitProjectEdit { p -> p.copy(clips = p.clips.map { if (it.id == clipId) updatedBase else it }) }
+        } else {
+            val idx = updatedBase.keyframes.indexOfFirst { kotlin.math.abs(it.localTimeMs - localMs) <= 100L }
+            val nextKfs = if (idx >= 0) {
+                updatedBase.keyframes.mapIndexed { i, k ->
+                    if (i == idx) {
+                        k.copy(
+                            offsetX = updatedBase.offsetX,
+                            offsetY = updatedBase.offsetY,
+                            zDepth = updatedBase.zDepth,
+                            scaleX = updatedBase.scale,
+                            scaleY = if (updatedBase.proportionalScale) updatedBase.scale else updatedBase.scaleY,
+                            rotationDegrees = updatedBase.rotationDegrees,
+                            skewX = updatedBase.skewX,
+                            skewY = updatedBase.skewY,
+                            opacity = updatedBase.opacity,
+                            fillColorArgb = updatedBase.fillColorArgb
+                        )
+                    } else k
+                }
+            } else {
+                val kf = LayerKeyframe(
+                    localTimeMs = localMs,
+                    offsetX = updatedBase.offsetX,
+                    offsetY = updatedBase.offsetY,
+                    zDepth = updatedBase.zDepth,
+                    scaleX = updatedBase.scale,
+                    scaleY = if (updatedBase.proportionalScale) updatedBase.scale else updatedBase.scaleY,
+                    rotationDegrees = updatedBase.rotationDegrees,
+                    skewX = updatedBase.skewX,
+                    skewY = updatedBase.skewY,
+                    opacity = updatedBase.opacity,
+                    fillColorArgb = updatedBase.fillColorArgb
+                )
+                (updatedBase.keyframes + kf).sortedBy { it.localTimeMs }
+            }
+            val finalClip = updatedBase.copy(keyframes = nextKfs)
+            commitProjectEdit { p -> p.copy(clips = p.clips.map { if (it.id == clipId) finalClip else it }) }
+        }
+    }
+
+    fun updateActiveEasingCurve(
+        p1x: Float,
+        p1y: Float,
+        p2x: Float,
+        p2y: Float,
+        curvedPathEnabled: Boolean? = null,
+        overshootEnabled: Boolean? = null
+    ) {
+        val clipId = _selectedClipId.value ?: return
+        val proj = _activeProject.value ?: return
+        val clip = proj.clips.firstOrNull { it.id == clipId } ?: return
+        if (clip.keyframes.isEmpty()) return
+
+        val localMs = (_playheadMs.value - clip.timelineStartMs).coerceIn(0L, clip.durationMs)
+        val sorted = clip.keyframes.sortedBy { it.localTimeMs }
+        val activeIdx = sorted.indexOfLast { it.localTimeMs <= localMs }.coerceIn(0, (sorted.size - 2).coerceAtLeast(0))
+        val targetId = sorted[activeIdx].id
+
+        updateSelectedClip { c ->
+            c.copy(
+                keyframes = c.keyframes.map { k ->
+                    if (k.id == targetId) {
+                        k.copy(
+                            p1x = p1x,
+                            p1y = p1y,
+                            p2x = p2x,
+                            p2y = p2y,
+                            curvedPathEnabled = curvedPathEnabled ?: k.curvedPathEnabled,
+                            overshootEnabled = overshootEnabled ?: k.overshootEnabled
+                        )
+                    } else k
+                }
+            )
+        }
+    }
+
+    fun copyActiveEasingCurve() {
+        val clip = _activeProject.value?.clips?.firstOrNull { it.id == _selectedClipId.value } ?: return
+        val kf = activeSegmentKeyframe(clip) ?: return
+        _copiedEasingCurve.value = listOf(kf.p1x, kf.p1y, kf.p2x, kf.p2y)
+        showMessage("Copied easing curve")
+    }
+
+    fun pasteEasingCurve(allKeyframes: Boolean) {
+        val curve = _copiedEasingCurve.value ?: return
+        if (curve.size < 4) return
+        val clip = _activeProject.value?.clips?.firstOrNull { it.id == _selectedClipId.value } ?: return
+        val target = activeSegmentKeyframe(clip) ?: return
+        updateSelectedClip { c ->
+            c.copy(
+                keyframes = c.keyframes.map { k ->
+                    if (allKeyframes || k.id == target.id) {
+                        k.copy(p1x = curve[0], p1y = curve[1], p2x = curve[2], p2y = curve[3])
+                    } else k
+                }
+            )
+        }
+        showMessage(if (allKeyframes) "Pasted curve to all keyframes" else "Pasted curve")
+    }
+
+    fun copyCurveFromNeighbor(previous: Boolean) {
+        val clip = _activeProject.value?.clips?.firstOrNull { it.id == _selectedClipId.value } ?: return
+        val sorted = clip.keyframes.sortedBy { it.localTimeMs }
+        if (sorted.size < 2) return
+        val current = activeSegmentKeyframe(clip) ?: return
+        val idx = sorted.indexOfFirst { it.id == current.id }
+        val neighborIdx = if (previous) idx - 1 else idx + 1
+        if (neighborIdx !in sorted.indices) {
+            showMessage("No ${if (previous) "previous" else "next"} keyframe")
+            return
+        }
+        val n = sorted[neighborIdx]
+        updateActiveEasingCurve(n.p1x, n.p1y, n.p2x, n.p2y)
+    }
+
+    fun activeSegmentKeyframe(clip: TimelineClip): LayerKeyframe? {
+        val sorted = clip.keyframes.sortedBy { it.localTimeMs }
+        if (sorted.isEmpty()) return null
+        val localMs = (_playheadMs.value - clip.timelineStartMs).coerceIn(0L, clip.durationMs)
+        val idx = sorted.indexOfLast { it.localTimeMs <= localMs }.coerceIn(0, (sorted.size - 2).coerceAtLeast(0))
+        return sorted[idx]
     }
 
     fun addStickerClip(symbol: String, name: String = "Element") {

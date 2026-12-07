@@ -14,7 +14,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -23,12 +22,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
@@ -49,27 +46,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -82,8 +82,11 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.domain.model.AnimationType
+import com.example.domain.model.BlendModeOption
 import com.example.domain.model.DrawingStroke
+import com.example.domain.model.FillMode
 import com.example.domain.model.FilterPreset
+import com.example.domain.model.KeyframeEvaluator
 import com.example.domain.model.LayerType
 import com.example.domain.model.NormalizedPoint
 import com.example.domain.model.PreviewQuality
@@ -95,16 +98,17 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NovaAmber
 import com.example.ui.theme.NovaBlue
 import com.example.ui.theme.NovaGreen
-import com.example.ui.theme.NovaPurple
+import com.example.ui.theme.NovaRed
 import com.example.ui.theme.NovaSurfaceCard
 import com.example.ui.theme.NovaTextPrimary
 import com.example.ui.theme.NovaTextSecondary
 import com.example.ui.theme.PlusJakartaSansFamily
 import com.example.ui.theme.SpaceGroteskFamily
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.tan
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -162,7 +166,6 @@ fun EditorPreviewCanvas(
     var currentLoadedVideoUri by remember { mutableStateOf<String?>(null) }
     var currentLoadedAudioUri by remember { mutableStateOf<String?>(null) }
 
-    // Sync video ExoPlayer with active video clip & playhead
     LaunchedEffect(activeVideoClip?.id, activeVideoClip?.mediaUri, activeVideoClip?.speed, activeVideoClip?.volume, activeVideoClip?.isMuted, isPlaying) {
         val clip = activeVideoClip
         if (clip?.mediaUri == null) {
@@ -178,7 +181,7 @@ fun EditorPreviewCanvas(
             videoPlayer.playbackParameters = PlaybackParameters(clip.speed.coerceIn(0.25f, 4f))
             val targetPos = (clip.trimStartMs + ((playheadMs - clip.timelineStartMs) * clip.speed).toLong())
                 .coerceIn(clip.trimStartMs, clip.trimEndMs)
-            if (kotlin.math.abs(videoPlayer.currentPosition - targetPos) > 160L) {
+            if (abs(videoPlayer.currentPosition - targetPos) > 160L) {
                 videoPlayer.seekTo(targetPos)
             }
             if (isPlaying && !videoPlayer.isPlaying) {
@@ -189,19 +192,17 @@ fun EditorPreviewCanvas(
         }
     }
 
-    // Scrub sync when paused
     LaunchedEffect(playheadMs, isPlaying) {
         val clip = activeVideoClip
         if (!isPlaying && clip?.mediaUri != null) {
             val targetPos = (clip.trimStartMs + ((playheadMs - clip.timelineStartMs) * clip.speed).toLong())
                 .coerceIn(clip.trimStartMs, clip.trimEndMs)
-            if (kotlin.math.abs(videoPlayer.currentPosition - targetPos) > 80L) {
+            if (abs(videoPlayer.currentPosition - targetPos) > 80L) {
                 videoPlayer.seekTo(targetPos)
             }
         }
     }
 
-    // Sync audio ExoPlayer with active audio clip
     LaunchedEffect(activeAudioClip?.id, activeAudioClip?.mediaUri, isPlaying, activeAudioClip?.volume, activeAudioClip?.speed) {
         val aClip = activeAudioClip
         if (aClip?.mediaUri == null || !isPlaying) {
@@ -217,7 +218,7 @@ fun EditorPreviewCanvas(
             audioPlayer.playbackParameters = PlaybackParameters(aClip.speed.coerceIn(0.25f, 4f))
             val targetPos = (aClip.trimStartMs + ((playheadMs - aClip.timelineStartMs) * aClip.speed).toLong())
                 .coerceIn(aClip.trimStartMs, aClip.trimEndMs)
-            if (kotlin.math.abs(audioPlayer.currentPosition - targetPos) > 160L) {
+            if (abs(audioPlayer.currentPosition - targetPos) > 160L) {
                 audioPlayer.seekTo(targetPos)
             }
             if (!audioPlayer.isPlaying) audioPlayer.play()
@@ -262,21 +263,22 @@ fun EditorPreviewCanvas(
                     .background(Color(project.config.backgroundOption.colorArgb))
                     .clipToBounds()
             ) {
-                // Active Video Player Surface
                 if (activeVideoClip != null) {
                     val vClip = activeVideoClip
+                    val eval = KeyframeEvaluator.evaluateAt(vClip, playheadMs)
                     val colorMatrix = buildColorMatrix(vClip)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = vClip.offsetX * size.width / 2f
-                                translationY = vClip.offsetY * size.height / 2f
-                                scaleX = vClip.scale * (if (vClip.flipHorizontal) -1f else 1f)
-                                scaleY = vClip.scale * (if (vClip.flipVertical) -1f else 1f)
-                                rotationZ = vClip.rotationDegrees
-                                alpha = vClip.opacity
+                                translationX = eval.offsetX * size.width / 2f
+                                translationY = eval.offsetY * size.height / 2f
+                                scaleX = eval.scaleX * (if (vClip.flipHorizontal) -1f else 1f)
+                                scaleY = eval.scaleY * (if (vClip.flipVertical) -1f else 1f)
+                                rotationZ = eval.rotationDegrees
+                                alpha = eval.opacity
                             }
+                            .skewLayer(eval.skewX, eval.skewY)
                     ) {
                         AndroidView(
                             factory = { ctx ->
@@ -295,7 +297,6 @@ fun EditorPreviewCanvas(
                             },
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Subtle color filter tint preview over surface
                         if (colorMatrix != null || vClip.filterPreset != FilterPreset.NONE) {
                             val tint = presetPreviewTint(vClip.filterPreset)
                             if (tint != Color.Transparent) {
@@ -309,7 +310,6 @@ fun EditorPreviewCanvas(
                     }
                 }
 
-                // Render Overlay Layers (Images, Shapes, Text, Stickers, Drawings, Adjustments)
                 val visibleOverlays = remember(project.clips, playheadMs) {
                     project.clips
                         .filter {
@@ -332,14 +332,15 @@ fun EditorPreviewCanvas(
                     )
                 }
 
-                // Active selection border if a Video clip is selected
                 if (activeVideoClip != null && activeVideoClip.id == selectedClipId) {
-                    SelectionBoundingBox(
-                        onDrag = onDragSelectedClip
-                    )
+                    Box(modifier = Modifier.fillMaxSize().padding(18.dp)) {
+                        LayerGizmoOverlay(
+                            modifier = Modifier.fillMaxSize(),
+                            onDrag = onDragSelectedClip
+                        )
+                    }
                 }
 
-                // Rule of Thirds Grid Overlay
                 if (showRuleOfThirds) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val gridColor = Color.White.copy(alpha = 0.35f)
@@ -350,7 +351,6 @@ fun EditorPreviewCanvas(
                     }
                 }
 
-                // Interactive Freehand Drawing Canvas when in Draw mode
                 if (isDrawMode) {
                     val livePoints = remember { mutableStateListOf<NormalizedPoint>() }
                     Canvas(
@@ -407,21 +407,17 @@ fun EditorPreviewCanvas(
                     }
                 }
 
-                // White L-Corner Brackets matching Screenshots 1 & 7
+                // White L-Corner Frame Brackets matching Screenshots 1 & 21
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val len = 10.dp.toPx()
                     val stroke = 1.5.dp.toPx()
                     val c = Color.White.copy(alpha = 0.85f)
-                    // Top-left
                     drawLine(c, Offset(0f, 0f), Offset(len, 0f), stroke)
                     drawLine(c, Offset(0f, 0f), Offset(0f, len), stroke)
-                    // Top-right
                     drawLine(c, Offset(size.width - len, 0f), Offset(size.width, 0f), stroke)
                     drawLine(c, Offset(size.width, 0f), Offset(size.width, len), stroke)
-                    // Bottom-left
                     drawLine(c, Offset(0f, size.height - len), Offset(0f, size.height), stroke)
                     drawLine(c, Offset(0f, size.height), Offset(len, size.height), stroke)
-                    // Bottom-right
                     drawLine(c, Offset(size.width - len, size.height), Offset(size.width, size.height), stroke)
                     drawLine(c, Offset(size.width, size.height - len), Offset(size.width, size.height), stroke)
                 }
@@ -485,6 +481,23 @@ fun EditorPreviewCanvas(
     }
 }
 
+private fun Modifier.skewLayer(skewXDeg: Float, skewYDeg: Float): Modifier {
+    if (abs(skewXDeg) < 0.05f && abs(skewYDeg) < 0.05f) return this
+    return this.drawWithContent {
+        val kx = tan(Math.toRadians(skewXDeg.coerceIn(-65f, 65f).toDouble())).toFloat()
+        val ky = tan(Math.toRadians(skewYDeg.coerceIn(-65f, 65f).toDouble())).toFloat()
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val nc = drawContext.canvas.nativeCanvas
+        nc.save()
+        nc.translate(cx, cy)
+        nc.skew(kx, ky)
+        nc.translate(-cx, -cy)
+        drawContent()
+        nc.restore()
+    }
+}
+
 @Composable
 private fun OverlayClipPreview(
     clip: TimelineClip,
@@ -502,6 +515,7 @@ private fun OverlayClipPreview(
         label = "phase"
     )
 
+    val eval = KeyframeEvaluator.evaluateAt(clip, playheadMs)
     val elapsedInClip = (playheadMs - clip.timelineStartMs).coerceAtLeast(0L)
     val inProgress = (elapsedInClip / 600f).coerceIn(0f, 1f)
 
@@ -515,7 +529,7 @@ private fun OverlayClipPreview(
         AnimationType.FADE_IN -> extraAlpha = inProgress
         AnimationType.SLIDE_UP -> extraShiftY = (1f - inProgress) * 0.25f
         AnimationType.ZOOM_IN -> extraScale = 0.5f + 0.5f * inProgress
-        AnimationType.BOUNCE -> extraShiftY = if (isPlaying) kotlin.math.abs(sin(animPhase * PI * 2)).toFloat() * -0.06f else 0f
+        AnimationType.BOUNCE -> extraShiftY = if (isPlaying) abs(sin(animPhase * PI * 2)).toFloat() * -0.06f else 0f
         AnimationType.SPIN -> extraRot = if (isPlaying) animPhase * 360f else 0f
         AnimationType.PULSE -> extraScale = if (isPlaying) 1f + 0.08f * sin(animPhase * PI * 2).toFloat() else 1f
         AnimationType.SHAKE -> if (isPlaying) {
@@ -553,7 +567,7 @@ private fun OverlayClipPreview(
                         }
                         drawPath(
                             path = path,
-                            color = Color(stroke.colorArgb).copy(alpha = clip.opacity * extraAlpha),
+                            color = Color(stroke.colorArgb).copy(alpha = eval.opacity * extraAlpha),
                             style = Stroke(width = stroke.strokeWidth.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
@@ -562,17 +576,33 @@ private fun OverlayClipPreview(
             return@BoxWithConstraints
         }
 
+        val composeBlendMode = when (clip.blendMode) {
+            BlendModeOption.MULTIPLY -> BlendMode.Multiply
+            BlendModeOption.DARKEN, BlendModeOption.DARKER_COLOR -> BlendMode.Darken
+            BlendModeOption.COLOR_BURN -> BlendMode.ColorBurn
+            BlendModeOption.LIGHTEN -> BlendMode.Lighten
+            BlendModeOption.SCREEN -> BlendMode.Screen
+            BlendModeOption.COLOR_DODGE -> BlendMode.ColorDodge
+            BlendModeOption.ADD -> BlendMode.Plus
+            BlendModeOption.OVERLAY -> BlendMode.Overlay
+            BlendModeOption.SOFT_LIGHT -> BlendMode.Softlight
+            BlendModeOption.HARD_LIGHT -> BlendMode.Hardlight
+            else -> BlendMode.SrcOver
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = (clip.offsetX + extraShiftX) * size.width / 2f
-                    translationY = (clip.offsetY + extraShiftY) * size.height / 2f
-                    scaleX = clip.scale * extraScale * (if (clip.flipHorizontal) -1f else 1f)
-                    scaleY = clip.scale * extraScale * (if (clip.flipVertical) -1f else 1f)
-                    rotationZ = clip.rotationDegrees + extraRot
-                    alpha = (clip.opacity * extraAlpha).coerceIn(0f, 1f)
+                    translationX = (eval.offsetX + extraShiftX) * size.width / 2f
+                    translationY = (eval.offsetY + extraShiftY) * size.height / 2f
+                    scaleX = eval.scaleX * extraScale * (if (clip.flipHorizontal) -1f else 1f)
+                    scaleY = eval.scaleY * extraScale * (if (clip.flipVertical) -1f else 1f)
+                    rotationZ = eval.rotationDegrees + extraRot
+                    alpha = (eval.opacity * extraAlpha).coerceIn(0f, 1f)
+                    compositingStrategy = if (clip.blendMode != BlendModeOption.NORMAL) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                 }
+                .skewLayer(eval.skewX, eval.skewY)
                 .pointerInput(clip.id) {
                     detectDragGestures(
                         onDragStart = { onSelect() },
@@ -587,128 +617,225 @@ private fun OverlayClipPreview(
                 .clickable { onSelect() },
             contentAlignment = Alignment.Center
         ) {
-            when (clip.type) {
-                LayerType.IMAGE -> {
-                    val cm = buildColorMatrix(clip)
-                    AsyncImage(
-                        model = Uri.parse(clip.mediaUri),
-                        contentDescription = clip.name,
-                        contentScale = ContentScale.Fit,
-                        colorFilter = cm?.let { ColorFilter.colorMatrix(it) },
-                        modifier = Modifier
-                            .fillMaxWidth(0.8f)
-                            .clip(RoundedCornerShape(clip.cornerRadius.dp))
-                            .then(
-                                if (clip.borderWidth > 0f) {
-                                    Modifier.border(clip.borderWidth.dp, Color(clip.borderColorArgb), RoundedCornerShape(clip.cornerRadius.dp))
-                                } else Modifier
-                            )
-                    )
-                }
-                LayerType.TEXT -> {
-                    val fontFamily = when (clip.textFontKey) {
-                        "JetBrains Mono" -> JetBrainsMonoFamily
-                        "Plus Jakarta Sans" -> PlusJakartaSansFamily
-                        else -> SpaceGroteskFamily
-                    }
-                    Surface(
-                        color = Color(clip.textBgColorArgb),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = clip.textContent,
-                            fontFamily = fontFamily,
-                            fontSize = clip.textSizeSp.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(clip.textColorArgb),
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            Box(contentAlignment = Alignment.Center) {
+                when (clip.type) {
+                    LayerType.IMAGE -> {
+                        val cm = buildColorMatrix(clip)
+                        AsyncImage(
+                            model = Uri.parse(clip.mediaUri),
+                            contentDescription = clip.name,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = cm?.let { ColorFilter.colorMatrix(it) },
+                            modifier = Modifier
+                                .fillMaxWidth(0.76f)
+                                .clip(RoundedCornerShape(clip.cornerRadius.dp))
+                                .then(
+                                    if (clip.borderWidth > 0f) {
+                                        Modifier.border(clip.borderWidth.dp, Color(clip.borderColorArgb), RoundedCornerShape(clip.cornerRadius.dp))
+                                    } else Modifier
+                                )
                         )
                     }
-                }
-                LayerType.SHAPE -> {
-                    Canvas(modifier = Modifier.size(110.dp)) {
-                        val path = buildComposeShapePath(clip.shapeType, size)
-                        drawPath(path, color = Color(clip.fillColorArgb))
-                        if (clip.borderWidth > 0f) {
-                            drawPath(path, color = Color(clip.borderColorArgb), style = Stroke(width = clip.borderWidth.dp.toPx()))
+                    LayerType.TEXT -> {
+                        val fontFamily = when (clip.textFontKey) {
+                            "JetBrains Mono" -> JetBrainsMonoFamily
+                            "Plus Jakarta Sans" -> PlusJakartaSansFamily
+                            else -> SpaceGroteskFamily
+                        }
+                        Surface(
+                            color = Color(clip.textBgColorArgb),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = clip.textContent,
+                                fontFamily = fontFamily,
+                                fontSize = clip.textSizeSp.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(clip.textColorArgb),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
                         }
                     }
+                    LayerType.SHAPE -> {
+                        Box(
+                            modifier = Modifier.size(106.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (clip.fillMode == FillMode.MEDIA && clip.fillMediaUri != null) {
+                                AsyncImage(
+                                    model = Uri.parse(clip.fillMediaUri),
+                                    contentDescription = clip.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(if (clip.shapeType == ShapeType.CIRCLE) 60.dp else clip.cornerRadius.dp))
+                                )
+                            } else {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val path = buildComposeShapePath(clip.shapeType, size, clip.cornerRadius)
+                                    when (clip.fillMode) {
+                                        FillMode.NO_FILL -> Unit
+                                        FillMode.SOLID -> {
+                                            drawPath(
+                                                path = path,
+                                                color = Color(eval.fillColorArgb),
+                                                blendMode = composeBlendMode
+                                            )
+                                        }
+                                        FillMode.GRADIENT -> {
+                                            drawPath(
+                                                path = path,
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(Color(eval.fillColorArgb), Color(clip.gradientEndColorArgb))
+                                                ),
+                                                blendMode = composeBlendMode
+                                            )
+                                        }
+                                        FillMode.MEDIA -> {
+                                            drawPath(path = path, color = Color(eval.fillColorArgb))
+                                        }
+                                    }
+                                    if (clip.borderWidth > 0f || clip.fillMode == FillMode.NO_FILL) {
+                                        drawPath(
+                                            path = path,
+                                            color = Color(clip.borderColorArgb),
+                                            style = Stroke(width = (if (clip.borderWidth > 0f) clip.borderWidth else 1.5f).dp.toPx())
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    LayerType.STICKER -> {
+                        Text(
+                            text = clip.stickerSymbol,
+                            fontSize = 54.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    else -> {}
                 }
-                LayerType.STICKER -> {
-                    Text(
-                        text = clip.stickerSymbol,
-                        fontSize = 54.sp,
-                        textAlign = TextAlign.Center
+
+                if (isSelected) {
+                    val gizmoSize = if (clip.type == LayerType.SHAPE) 106.dp else 170.dp
+                    LayerGizmoOverlay(
+                        modifier = Modifier.size(gizmoSize),
+                        onDrag = onDrag
                     )
                 }
-                else -> {}
-            }
-
-            if (isSelected) {
-                SelectionBoundingBox(onDrag = onDrag)
             }
         }
     }
 }
 
 @Composable
-private fun SelectionBoundingBox(
+private fun LayerGizmoOverlay(
+    modifier: Modifier = Modifier,
     onDrag: (Float, Float) -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize(0.86f)
-            .border(1.5.dp, NovaBlue.copy(alpha = 0.85f))
-            .pointerInput(Unit) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(dragAmount.x / 400f, dragAmount.y / 600f)
-                }
+    // Exact bounding box gizmo from XRecorder_20261206_21..28 screenshots
+    Canvas(
+        modifier = modifier.pointerInput(Unit) {
+            detectDragGestures { change, dragAmount ->
+                change.consume()
+                onDrag(dragAmount.x / 400f, dragAmount.y / 600f)
             }
-    ) {
-        // 4 white corner handles + center yellow pivot crosshair matching Screenshot 7
-        val handleSize = 8.dp
-        listOf(
-            Alignment.TopStart,
-            Alignment.TopEnd,
-            Alignment.BottomStart,
-            Alignment.BottomEnd,
-            Alignment.CenterStart,
-            Alignment.CenterEnd,
-            Alignment.TopCenter,
-            Alignment.BottomCenter
-        ).forEach { align ->
-            Box(
-                modifier = Modifier
-                    .align(align)
-                    .size(handleSize)
-                    .background(Color.White, CircleShape)
-                    .border(1.dp, NovaBlue, CircleShape)
-            )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(12.dp)
-                .border(1.5.dp, NovaAmber, CircleShape)
+    ) {
+        val w = size.width
+        val h = size.height
+        val strokeW = 1.3.dp.toPx()
+
+        // Outer crisp bounding rectangle
+        drawRect(
+            color = Color(0xCC3B4C7A),
+            style = Stroke(width = strokeW)
         )
+
+        // Top blue stem handle
+        val stemLen = 12.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.7f), Offset(w / 2f, 0f), Offset(w / 2f, -stemLen), strokeW)
+        drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(w / 2f, -stemLen))
+        drawCircle(NovaBlue, radius = 2.dp.toPx(), center = Offset(w / 2f, -stemLen))
+
+        // Bottom red stem handle
+        drawLine(Color.White.copy(alpha = 0.7f), Offset(w / 2f, h), Offset(w / 2f, h + stemLen), strokeW)
+        drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(w / 2f, h + stemLen))
+        drawCircle(NovaRed, radius = 2.dp.toPx(), center = Offset(w / 2f, h + stemLen))
+
+        // Right green stem handle
+        drawLine(Color.White.copy(alpha = 0.7f), Offset(w, h / 2f), Offset(w + stemLen, h / 2f), strokeW)
+        drawCircle(Color.White, radius = 3.2.dp.toPx(), center = Offset(w + stemLen, h / 2f))
+        drawCircle(NovaGreen, radius = 2.dp.toPx(), center = Offset(w + stemLen, h / 2f))
+
+        // 4 white corner circles with blue border
+        val cornerRad = 3.8.dp.toPx()
+        listOf(
+            Offset(0f, 0f),
+            Offset(w, 0f),
+            Offset(0f, h),
+            Offset(w, h)
+        ).forEach { pt ->
+            drawCircle(Color.White, radius = cornerRad, center = pt)
+            drawCircle(NovaBlue, radius = cornerRad, center = pt, style = Stroke(width = 1.dp.toPx()))
+        }
+
+        // 4 small white mid-edge squares
+        val sq = 5.5.dp.toPx()
+        listOf(
+            Offset(w / 2f - sq / 2f, -sq / 2f),
+            Offset(w / 2f - sq / 2f, h - sq / 2f),
+            Offset(-sq / 2f, h / 2f - sq / 2f),
+            Offset(w - sq / 2f, h / 2f - sq / 2f)
+        ).forEach { topLeft ->
+            drawRect(Color.White, topLeft = topLeft, size = Size(sq, sq))
+            drawRect(Color(0xFF475569), topLeft = topLeft, size = Size(sq, sq), style = Stroke(width = 0.8.dp.toPx()))
+        }
+
+        // Center yellow pivot crosshair + tilted small diamond
+        val cx = w / 2f
+        val cy = h / 2f
+        drawCircle(NovaAmber, radius = 4.5.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 1.3.dp.toPx()))
+        drawLine(NovaAmber, Offset(cx - 7.dp.toPx(), cy), Offset(cx + 7.dp.toPx(), cy), 1.dp.toPx())
+        drawLine(NovaAmber, Offset(cx, cy - 7.dp.toPx()), Offset(cx, cy + 7.dp.toPx()), 1.dp.toPx())
+
+        val dOff = 10.dp.toPx()
+        val dr = 3.8.dp.toPx()
+        val diamond = Path().apply {
+            moveTo(cx + dOff, cy + dOff - dr)
+            lineTo(cx + dOff + dr, cy + dOff)
+            lineTo(cx + dOff, cy + dOff + dr)
+            lineTo(cx + dOff - dr, cy + dOff)
+            close()
+        }
+        drawPath(diamond, color = Color.White)
+        drawPath(diamond, color = Color(0xFF334155), style = Stroke(width = 1.dp.toPx()))
     }
 }
 
-private fun buildComposeShapePath(type: ShapeType, size: Size): Path {
+private fun buildComposeShapePath(type: ShapeType, size: Size, cornerRadiusDp: Float): Path {
     val w = size.width
     val h = size.height
     val cx = w / 2f
     val cy = h / 2f
     val r = minOf(w, h) / 2f
+    val cr = (cornerRadiusDp / 48f) * r
     val path = Path()
     when (type) {
-        ShapeType.RECTANGLE -> path.addRect(androidx.compose.ui.geometry.Rect(0f, h * 0.15f, w, h * 0.85f))
-        ShapeType.ROUNDED_RECT -> path.addRoundRect(
-            androidx.compose.ui.geometry.RoundRect(0f, h * 0.15f, w, h * 0.85f, r * 0.28f, r * 0.28f)
-        )
-        ShapeType.CIRCLE -> path.addOval(androidx.compose.ui.geometry.Rect(cx - r, cy - r, cx + r, cy + r))
+        ShapeType.SQUARE -> {
+            if (cr > 1f) {
+                path.addRoundRect(RoundRect(0f, 0f, w, h, cr, cr))
+            } else {
+                path.addRect(Rect(0f, 0f, w, h))
+            }
+        }
+        ShapeType.RECTANGLE -> path.addRect(Rect(0f, h * 0.15f, w, h * 0.85f))
+        ShapeType.ROUNDED_RECT -> {
+            val rr = maxOf(r * 0.28f, cr)
+            path.addRoundRect(RoundRect(0f, h * 0.15f, w, h * 0.85f, rr, rr))
+        }
+        ShapeType.CIRCLE -> path.addOval(Rect(cx - r, cy - r, cx + r, cy + r))
         ShapeType.TRIANGLE -> {
             path.moveTo(cx, 0f)
             path.lineTo(w, h)

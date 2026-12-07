@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.EditorToolTab
 import com.example.domain.model.FilterPreset
+import com.example.domain.model.KeyframeEvaluator
+import com.example.domain.model.LayerType
 import com.example.domain.model.PreviewQuality
 import com.example.domain.model.TimelineClip
 import com.example.domain.model.VideoProject
@@ -122,6 +124,8 @@ fun EditorScreen(
     val canUndo by viewModel.canUndo.collectAsStateWithLifecycle()
     val canRedo by viewModel.canRedo.collectAsStateWithLifecycle()
     val copiedClips by viewModel.copiedClips.collectAsStateWithLifecycle()
+    val copiedEasingCurve by viewModel.copiedEasingCurve.collectAsStateWithLifecycle()
+    val savedPaletteColors by viewModel.savedPaletteColors.collectAsStateWithLifecycle()
     val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
 
@@ -177,8 +181,12 @@ fun EditorScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            val mime = context.contentResolver.getType(uri) ?: ""
-            viewModel.replaceSelectedMedia(uri, isVideo = mime.startsWith("video"))
+            if (selectedClip?.type == LayerType.SHAPE) {
+                viewModel.updateSelectedClip { it.copy(fillMediaUri = uri.toString()) }
+            } else {
+                val mime = context.contentResolver.getType(uri) ?: ""
+                viewModel.replaceSelectedMedia(uri, isVideo = mime.startsWith("video"))
+            }
         }
     }
 
@@ -363,10 +371,11 @@ fun EditorScreen(
             brushWidth = brushWidth,
             onSelectClip = { viewModel.selectClip(it) },
             onDragSelectedClip = { dx, dy ->
-                viewModel.updateSelectedClip {
+                viewModel.updateClipPropertyWithKeyframeAwareness {
+                    val eval = KeyframeEvaluator.evaluateAt(it, playheadMs)
                     it.copy(
-                        offsetX = (it.offsetX + dx).coerceIn(-1.2f, 1.2f),
-                        offsetY = (it.offsetY + dy).coerceIn(-1.2f, 1.2f)
+                        offsetX = (eval.offsetX + dx).coerceIn(-1.2f, 1.2f),
+                        offsetY = (eval.offsetY + dy).coerceIn(-1.2f, 1.2f)
                     )
                 }
             },
@@ -649,15 +658,35 @@ fun EditorScreen(
             }
 
             selectedClip != null -> {
+                val evaluated = remember(selectedClip, playheadMs) {
+                    KeyframeEvaluator.evaluateAt(selectedClip, playheadMs)
+                }
+                val activeKf = remember(selectedClip, playheadMs) {
+                    viewModel.activeSegmentKeyframe(selectedClip)
+                }
                 SelectedClipInspectorPanel(
                     clip = selectedClip,
+                    evaluated = evaluated,
+                    playheadMs = playheadMs,
                     activeSheet = inspectorSheet,
+                    activeKeyframe = activeKf,
+                    hasCopiedCurve = copiedEasingCurve != null,
+                    savedPaletteColors = savedPaletteColors,
+                    onSaveSwatch = { viewModel.addSavedColorToPalette(it) },
                     onSelectSheet = { inspectorSheet = it },
                     onTrimStart = { viewModel.trimStartToPlayhead() },
                     onSplit = { viewModel.splitSelectedAtPlayhead() },
                     onTrimEnd = { viewModel.trimEndToPlayhead() },
-                    onToggleMute = { viewModel.updateSelectedClip { it.copy(isMuted = !it.isMuted) } },
                     onUpdateClip = { fn -> viewModel.updateSelectedClip(fn) },
+                    onUpdateClipKeyframeAware = { fn -> viewModel.updateClipPropertyWithKeyframeAwareness(fn) },
+                    onToggleKeyframe = { viewModel.toggleKeyframeAtPlayhead() },
+                    onUpdateCurve = { p1x, p1y, p2x, p2y, curved, overshoot ->
+                        viewModel.updateActiveEasingCurve(p1x, p1y, p2x, p2y, curved, overshoot)
+                    },
+                    onCopyCurve = { viewModel.copyActiveEasingCurve() },
+                    onPasteCurve = { all -> viewModel.pasteEasingCurve(all) },
+                    onCopyFromNeighbor = { prev -> viewModel.copyCurveFromNeighbor(prev) },
+                    onSelectMotionLoop = { loop -> viewModel.updateSelectedClip { it.copy(motionLoop = loop) } },
                     onReplaceMedia = {
                         replaceMediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     }

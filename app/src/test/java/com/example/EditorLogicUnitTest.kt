@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.domain.model.AspectRatioOption
+import com.example.domain.model.KeyframeEvaluator
+import com.example.domain.model.LayerKeyframe
+import com.example.domain.model.MotionLoopType
 import com.example.domain.model.ProjectConfig
 import com.example.domain.model.ResolutionOption
 import com.example.domain.model.TimelineClip
@@ -40,5 +43,48 @@ class EditorLogicUnitTest {
         val project = VideoProject(clips = listOf(clip1, clip2))
         assertEquals(7500L, project.totalDurationMs)
         assertTrue(clip2.timelineEndMs == 7500L)
+    }
+
+    @Test
+    fun `keyframe evaluator interpolates position rotation and skew across keyframes`() {
+        val kfStart = LayerKeyframe(
+            localTimeMs = 0L,
+            offsetX = 0f,
+            rotationDegrees = 0f,
+            skewX = 0f,
+            opacity = 1f,
+            p1x = 0.25f, p1y = 0.25f, p2x = 0.75f, p2y = 0.75f
+        )
+        val kfEnd = LayerKeyframe(
+            localTimeMs = 1000L,
+            offsetX = 0.6f,
+            rotationDegrees = 180f,
+            skewX = 20f,
+            opacity = 0.5f
+        )
+        val clip = TimelineClip(
+            timelineStartMs = 0L,
+            durationMs = 2000L,
+            keyframes = listOf(kfStart, kfEnd)
+        )
+        val mid = KeyframeEvaluator.evaluateAt(clip, 500L)
+        assertEquals(0.3f, mid.offsetX, 0.05f)
+        assertEquals(90f, mid.rotationDegrees, 5f)
+        assertEquals(10f, mid.skewX, 1f)
+        assertEquals(0.75f, mid.opacity, 0.05f)
+    }
+
+    @Test
+    fun `post keyframe motion loop applies after final keyframe`() {
+        val clip = TimelineClip(
+            timelineStartMs = 0L,
+            durationMs = 4000L,
+            motionLoop = MotionLoopType.PULSE,
+            keyframes = listOf(LayerKeyframe(localTimeMs = 500L, scaleX = 1f, scaleY = 1f))
+        )
+        val during = KeyframeEvaluator.evaluateAt(clip, 250L)
+        assertEquals(1.0f, during.scaleX, 0.001f)
+        val after = KeyframeEvaluator.evaluateAt(clip, 850L)
+        assertTrue(after.scaleX != 1.0f)
     }
 }

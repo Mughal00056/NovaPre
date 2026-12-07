@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,12 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Square
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -60,8 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +90,6 @@ import com.example.ui.theme.NovaGreen
 import com.example.ui.theme.NovaPurpleLight
 import com.example.ui.theme.NovaRed
 import com.example.ui.theme.NovaSurface
-import com.example.ui.theme.NovaSurfaceCard
 import com.example.ui.theme.NovaTextMuted
 import com.example.ui.theme.NovaTextPrimary
 import com.example.ui.theme.NovaTextSecondary
@@ -114,7 +116,7 @@ fun EditorTimelinePanel(
     val scrollState = rememberScrollState()
     val totalMs = project.totalDurationMs.coerceAtLeast(6000L)
     val trackWidthDp = ((totalMs / 1000f) * pxPerSecond + 220f).dp
-    val headerWidth = 86.dp
+    val headerWidth = 94.dp
 
     val clipsGroupedByTrack = remember(project.clips) {
         val grouped = project.clips.groupBy { it.trackIndex }
@@ -128,7 +130,7 @@ fun EditorTimelinePanel(
             .background(EditorTimelineBg)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Timecode + Ruler Header matching Screenshots 1 & 7
+            // Timecode + Ruler Header matching Screenshots 1 & 25
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -136,7 +138,6 @@ fun EditorTimelinePanel(
                     .background(Color(0xFF0E101E)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left chevron + zoom controls
                 Row(
                     modifier = Modifier
                         .width(headerWidth)
@@ -163,7 +164,6 @@ fun EditorTimelinePanel(
                     }
                 }
 
-                // Scrollable Ruler
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -208,7 +208,6 @@ fun EditorTimelinePanel(
                 }
             }
 
-            // Multi-Track Clips Area
             if (project.clips.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -229,10 +228,9 @@ fun EditorTimelinePanel(
                         .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(clipsGroupedByTrack, key = { it.first }) { (trackIdx, clips) ->
+                    items(clipsGroupedByTrack, key = { it.first }) { (_, clips) ->
                         if (clips.isNotEmpty()) {
                             TimelineTrackRow(
-                                trackIndex = trackIdx,
                                 clips = clips,
                                 selectedClipId = selectedClipId,
                                 headerWidth = headerWidth,
@@ -241,6 +239,7 @@ fun EditorTimelinePanel(
                                 scrollState = scrollState,
                                 showWaveforms = showWaveforms,
                                 onSelectClip = onSelectClip,
+                                onSeekTo = onSeekTo,
                                 onToggleVisibility = onToggleVisibility,
                                 onToggleLock = onToggleLock,
                                 onMoveClip = onMoveClip,
@@ -252,14 +251,13 @@ fun EditorTimelinePanel(
             }
         }
 
-        // Centered Timecode Pill + Red Playhead Line matching Screenshots 1 & 7
         val playheadXOffsetPx = with(density) {
             val basePx = headerWidth.toPx() - scrollState.value
             val timePx = (playheadMs / 1000f) * pxPerSecond.dp.toPx()
             (basePx + timePx).roundToInt()
         }
 
-        // Red Playhead vertical line
+        // Red Playhead Line matching Screenshots 1, 21, 25
         Box(
             modifier = Modifier
                 .offset { IntOffset(playheadXOffsetPx.coerceAtLeast(with(density) { headerWidth.roundToPx() }), 24) }
@@ -290,7 +288,6 @@ fun EditorTimelinePanel(
 
 @Composable
 private fun TimelineTrackRow(
-    trackIndex: Int,
     clips: List<TimelineClip>,
     selectedClipId: String?,
     headerWidth: androidx.compose.ui.unit.Dp,
@@ -299,6 +296,7 @@ private fun TimelineTrackRow(
     scrollState: androidx.compose.foundation.ScrollState,
     showWaveforms: Boolean,
     onSelectClip: (String?) -> Unit,
+    onSeekTo: (Long) -> Unit,
     onToggleVisibility: (String) -> Unit,
     onToggleLock: (String) -> Unit,
     onMoveClip: (String, Long) -> Unit,
@@ -306,60 +304,78 @@ private fun TimelineTrackRow(
 ) {
     val leadClip = clips.firstOrNull { it.id == selectedClipId } ?: clips.first()
     val density = LocalDensity.current
+    var trackExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp),
+            .height(50.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left Track Header strip matching Screenshot 7 (Green Eye + Lock/Mute + Icon)
+        // Green track control header matching XRecorder_20261206_25 & 28
         Row(
             modifier = Modifier
                 .width(headerWidth)
                 .fillMaxHeight()
-                .background(
-                    if (leadClip.isVisible) Color(0xFF14422B) else NovaSurface
-                )
-                .padding(horizontal = 6.dp),
+                .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                .background(if (leadClip.isVisible) Color(0xFF176037) else NovaSurface)
+                .padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Icon(
+                imageVector = if (trackExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Expand track",
+                tint = NovaGreen,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clickable { trackExpanded = !trackExpanded }
+            )
             Icon(
                 imageVector = if (leadClip.isVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
                 contentDescription = "Toggle layer visibility",
                 tint = if (leadClip.isVisible) NovaGreen else NovaTextMuted,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(18.dp)
                     .clickable { onToggleVisibility(leadClip.id) }
             )
-            Icon(
-                imageVector = if (leadClip.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                contentDescription = "Toggle lock",
-                tint = if (leadClip.isLocked) NovaRed else NovaTextSecondary,
+            Box(
                 modifier = Modifier
-                    .size(16.dp)
-                    .clickable { onToggleLock(leadClip.id) }
-            )
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = 1.4.dp,
+                        color = if (leadClip.isLocked) NovaRed else Color(0xFF6BA583),
+                        shape = CircleShape
+                    )
+                    .background(if (leadClip.isLocked) NovaRed.copy(alpha = 0.25f) else Color.Transparent)
+                    .clickable { onToggleLock(leadClip.id) },
+                contentAlignment = Alignment.Center
+            ) {
+                if (leadClip.isLocked) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, tint = NovaRed, modifier = Modifier.size(9.dp))
+                }
+            }
             Box(
                 modifier = Modifier
                     .size(26.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(NovaSurfaceCard),
+                    .background(Color(0xFF3E6F4E)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = when (leadClip.type) {
                         LayerType.AUDIO -> Icons.Filled.Audiotrack
                         LayerType.TEXT -> Icons.Filled.TextFields
-                        LayerType.SHAPE, LayerType.STICKER -> Icons.Filled.Category
+                        LayerType.SHAPE -> Icons.Filled.Square
+                        LayerType.STICKER -> Icons.Filled.Category
                         LayerType.DRAWING -> Icons.Filled.Brush
                         LayerType.ADJUSTMENT -> Icons.Filled.Tune
                         else -> Icons.Filled.Movie
                     },
                     contentDescription = null,
-                    tint = NovaTextPrimary,
-                    modifier = Modifier.size(14.dp)
+                    tint = Color(0xFFE6E9EF),
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -383,7 +399,8 @@ private fun TimelineTrackRow(
                     val bgColor = when (clip.type) {
                         LayerType.VIDEO, LayerType.IMAGE -> EditorClipGreen
                         LayerType.AUDIO -> EditorClipAudio
-                        LayerType.TEXT, LayerType.SHAPE, LayerType.STICKER, LayerType.DRAWING -> EditorClipText
+                        LayerType.SHAPE -> Color(0xFF8C6E29)
+                        LayerType.TEXT, LayerType.STICKER, LayerType.DRAWING -> EditorClipText
                         LayerType.ADJUSTMENT -> EditorClipEffect
                     }
 
@@ -391,6 +408,7 @@ private fun TimelineTrackRow(
                         clip = clip,
                         isSelected = isSelected,
                         bgColor = bgColor,
+                        pxPerSecond = pxPerSecond,
                         showWaveforms = showWaveforms,
                         modifier = Modifier
                             .offset(x = startDp)
@@ -398,6 +416,10 @@ private fun TimelineTrackRow(
                             .fillMaxHeight()
                             .padding(vertical = 2.dp),
                         onClick = { onSelectClip(clip.id) },
+                        onJumpToKeyframe = { kfLocalMs ->
+                            onSelectClip(clip.id)
+                            onSeekTo(clip.timelineStartMs + kfLocalMs)
+                        },
                         onDragMove = { dxPx ->
                             if (!clip.isLocked) {
                                 val deltaMs = ((dxPx / with(density) { pxPerSecond.dp.toPx() }) * 1000f).toLong()
@@ -422,8 +444,10 @@ private fun TimelineClipItem(
     clip: TimelineClip,
     isSelected: Boolean,
     bgColor: Color,
+    pxPerSecond: Float,
     showWaveforms: Boolean,
     onClick: () -> Unit,
+    onJumpToKeyframe: (Long) -> Unit,
     onDragMove: (Float) -> Unit,
     onDragTrimEnd: (Float) -> Unit,
     modifier: Modifier = Modifier
@@ -447,7 +471,7 @@ private fun TimelineClipItem(
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(
-                width = if (isSelected) 2.dp else 1.dp,
+                width = if (isSelected) 2.2.dp else 1.dp,
                 color = if (isSelected) NovaGreen else NovaBorder,
                 shape = RoundedCornerShape(8.dp)
             )
@@ -459,7 +483,6 @@ private fun TimelineClipItem(
             }
             .clickable(onClick = onClick)
     ) {
-        // Filmstrip preview for video/image
         if (thumbBitmap != null) {
             Row(modifier = Modifier.fillMaxSize()) {
                 repeat(4) {
@@ -502,13 +525,58 @@ private fun TimelineClipItem(
             text = clip.name,
             style = MaterialTheme.typography.labelSmall,
             color = Color.White,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(horizontal = 10.dp)
         )
+
+        // Keyframe diamonds & easing segment connector bar matching XRecorder_20261206_27
+        if (clip.keyframes.isNotEmpty()) {
+            val sortedKfs = remember(clip.keyframes) { clip.keyframes.sortedBy { it.localTimeMs } }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val pxPerMs = pxPerSecond.dp.toPx() / 1000f
+                val cy = size.height / 2f
+
+                if (sortedKfs.size >= 2) {
+                    val x1 = (sortedKfs.first().localTimeMs * pxPerMs).coerceIn(8f, size.width - 8f)
+                    val x2 = (sortedKfs.last().localTimeMs * pxPerMs).coerceIn(8f, size.width - 8f)
+                    drawLine(
+                        color = Color(0xFFFFD54F).copy(alpha = 0.7f),
+                        start = Offset(x1, cy),
+                        end = Offset(x2, cy),
+                        strokeWidth = 4.dp.toPx()
+                    )
+                }
+
+                sortedKfs.forEach { kf ->
+                    val kx = (kf.localTimeMs * pxPerMs).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+                    val r = 6.5.dp.toPx()
+                    val diamond = Path().apply {
+                        moveTo(kx, cy - r)
+                        lineTo(kx + r, cy)
+                        lineTo(kx, cy + r)
+                        lineTo(kx - r, cy)
+                        close()
+                    }
+                    drawPath(diamond, color = Color(0xFFFFC107))
+                    drawPath(diamond, color = Color(0xFF1A1405), style = Stroke(width = 1.4.dp.toPx()))
+                }
+            }
+
+            sortedKfs.forEach { kf ->
+                val kfDp = ((kf.localTimeMs / 1000f) * pxPerSecond).dp - 10.dp
+                Box(
+                    modifier = Modifier
+                        .offset(x = kfDp.coerceAtLeast(0.dp))
+                        .size(20.dp)
+                        .align(Alignment.CenterStart)
+                        .clickable { onJumpToKeyframe(kf.localTimeMs) }
+                )
+            }
+        }
 
         // Right Trim Handle when selected
         if (isSelected) {

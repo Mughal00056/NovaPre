@@ -76,6 +76,17 @@ enum class AnimationType(val label: String) {
 }
 
 @Serializable
+enum class MotionLoopType(val label: String) {
+    NONE("None"),
+    WIGGLE("Wiggle"),
+    OSCILLATE("Oscillate"),
+    PULSE("Pulse"),
+    BLINK("Blink"),
+    EXAGGERATE("Exaggerate"),
+    BOUNCE("Bounce")
+}
+
+@Serializable
 enum class FilterPreset(val label: String) {
     NONE("Original"),
     DARK_CC("Dark CC"),
@@ -90,16 +101,41 @@ enum class FilterPreset(val label: String) {
 }
 
 @Serializable
-enum class BlendModeOption(val label: String) {
+enum class BlendCategory(val label: String) {
     NORMAL("Normal"),
-    MULTIPLY("Multiply"),
-    SCREEN("Screen"),
-    OVERLAY("Overlay"),
-    ADD("Linear Dodge")
+    DARKEN("Darken"),
+    LIGHTEN("Lighten"),
+    CONTRAST("Contrast")
+}
+
+@Serializable
+enum class BlendModeOption(val label: String, val category: BlendCategory) {
+    NORMAL("Normal", BlendCategory.NORMAL),
+    MULTIPLY("Multiply", BlendCategory.DARKEN),
+    DARKEN("Darken", BlendCategory.DARKEN),
+    DARKER_COLOR("Darker Color", BlendCategory.DARKEN),
+    COLOR_BURN("Color Burn", BlendCategory.DARKEN),
+    LINEAR_BURN("Linear Burn", BlendCategory.DARKEN),
+    LIGHTEN("Lighten", BlendCategory.LIGHTEN),
+    SCREEN("Screen", BlendCategory.LIGHTEN),
+    COLOR_DODGE("Color Dodge", BlendCategory.LIGHTEN),
+    ADD("Linear Dodge", BlendCategory.LIGHTEN),
+    OVERLAY("Overlay", BlendCategory.CONTRAST),
+    SOFT_LIGHT("Soft Light", BlendCategory.CONTRAST),
+    HARD_LIGHT("Hard Light", BlendCategory.CONTRAST)
+}
+
+@Serializable
+enum class FillMode(val label: String) {
+    NO_FILL("No Fill"),
+    SOLID("Solid Color"),
+    GRADIENT("Gradient"),
+    MEDIA("Media Fill")
 }
 
 @Serializable
 enum class ShapeType(val label: String) {
+    SQUARE("Square"),
     RECTANGLE("Rectangle"),
     ROUNDED_RECT("Rounded Card"),
     CIRCLE("Circle"),
@@ -142,6 +178,29 @@ data class DrawingStroke(
     val points: List<NormalizedPoint> = emptyList(),
     val colorArgb: Long = 0xFF00E676L,
     val strokeWidth: Float = 8f
+)
+
+@Serializable
+data class LayerKeyframe(
+    val id: String = UUID.randomUUID().toString(),
+    val localTimeMs: Long = 0L,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val zDepth: Float = 0f,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val rotationDegrees: Float = 0f,
+    val skewX: Float = 0f,
+    val skewY: Float = 0f,
+    val opacity: Float = 1f,
+    val fillColorArgb: Long = 0xFFFFD140L,
+    // Cubic bezier control points (p1x, p1y, p2x, p2y)
+    val p1x: Float = 0.25f,
+    val p1y: Float = 0.25f,
+    val p2x: Float = 0.75f,
+    val p2y: Float = 0.75f,
+    val curvedPathEnabled: Boolean = false,
+    val overshootEnabled: Boolean = false
 )
 
 @Serializable
@@ -197,8 +256,13 @@ data class TimelineClip(
     // Spatial transform (normalized -1..1 for offsets, 1.0 = fit)
     val offsetX: Float = 0f,
     val offsetY: Float = 0f,
+    val zDepth: Float = 0f,
     val scale: Float = 1f,
+    val scaleY: Float = 1f,
+    val proportionalScale: Boolean = true,
     val rotationDegrees: Float = 0f,
+    val skewX: Float = 0f,
+    val skewY: Float = 0f,
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
     // Crop (0..1 normalized edges)
@@ -206,9 +270,12 @@ data class TimelineClip(
     val cropTop: Float = 0f,
     val cropRight: Float = 1f,
     val cropBottom: Float = 1f,
-    // Style & Blending
+    // Style, Fill & Blending
     val opacity: Float = 1f,
     val blendMode: BlendModeOption = BlendModeOption.NORMAL,
+    val fillMode: FillMode = FillMode.SOLID,
+    val gradientEndColorArgb: Long = 0xFF6F4BFFL,
+    val fillMediaUri: String? = null,
     val borderWidth: Float = 0f,
     val borderColorArgb: Long = 0xFFFFFFFFL,
     val cornerRadius: Float = 0f,
@@ -225,6 +292,9 @@ data class TimelineClip(
     val transitionDurationMs: Long = 500L,
     val animationIn: AnimationType = AnimationType.NONE,
     val animationLoop: AnimationType = AnimationType.NONE,
+    val motionLoop: MotionLoopType = MotionLoopType.NONE,
+    // Keyframes & Easing
+    val keyframes: List<LayerKeyframe> = emptyList(),
     // Text specific
     val textContent: String = "Nova Text",
     val textColorArgb: Long = 0xFFFFFFFFL,
@@ -232,8 +302,8 @@ data class TimelineClip(
     val textSizeSp: Float = 36f,
     val textFontKey: String = "Space Grotesk",
     // Shape specific
-    val shapeType: ShapeType = ShapeType.ROUNDED_RECT,
-    val fillColorArgb: Long = 0xFF6F4BFFL,
+    val shapeType: ShapeType = ShapeType.SQUARE,
+    val fillColorArgb: Long = 0xFFFFD140L,
     // Sticker / Element specific
     val stickerSymbol: String = "✨",
     // Drawing strokes
@@ -287,7 +357,7 @@ data class ExportSettings(
 )
 
 enum class EditorToolTab {
-    MEDIA, AUDIO, SHAPE, ELEMENT, TEXT, DRAW, ADJUSTMENT
+    MEDIA, AUDIO, SHAPE, ELEMENT, TEXT, DRAW, ADJUSTMENT, OBJECT
 }
 
 enum class MainNavTab {

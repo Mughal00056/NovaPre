@@ -20,6 +20,8 @@ import android.provider.MediaStore
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.domain.model.AiToolKind
+import com.example.domain.model.FillMode
+import com.example.domain.model.KeyframeEvaluator
 import com.example.domain.model.LayerType
 import com.example.domain.model.ShapeType
 import com.example.domain.model.TimelineClip
@@ -108,7 +110,7 @@ object BitmapOverlayRenderer {
                     frame.recycle()
                 }
             } else {
-                drawClipToCanvas(context, canvas, clip, w.toFloat(), h.toFloat())
+                drawClipToCanvas(context, canvas, clip, w.toFloat(), h.toFloat(), playheadMs)
             }
         }
         return bmp
@@ -119,19 +121,25 @@ object BitmapOverlayRenderer {
         canvas: Canvas,
         clip: TimelineClip,
         w: Float,
-        h: Float
+        h: Float,
+        playheadMs: Long = clip.timelineStartMs
     ) {
+        val eval = KeyframeEvaluator.evaluateAt(clip, playheadMs)
         canvas.save()
-        val cx = w / 2f + clip.offsetX * (w / 2f)
-        val cy = h / 2f + clip.offsetY * (h / 2f)
+        val cx = w / 2f + eval.offsetX * (w / 2f)
+        val cy = h / 2f + eval.offsetY * (h / 2f)
         canvas.translate(cx, cy)
-        canvas.rotate(clip.rotationDegrees)
+        canvas.rotate(eval.rotationDegrees)
+        canvas.skew(
+            kotlin.math.tan(Math.toRadians(eval.skewX.coerceIn(-65f, 65f).toDouble())).toFloat(),
+            kotlin.math.tan(Math.toRadians(eval.skewY.coerceIn(-65f, 65f).toDouble())).toFloat()
+        )
         canvas.scale(
-            clip.scale * if (clip.flipHorizontal) -1f else 1f,
-            clip.scale * if (clip.flipVertical) -1f else 1f
+            eval.scaleX * if (clip.flipHorizontal) -1f else 1f,
+            eval.scaleY * if (clip.flipVertical) -1f else 1f
         )
 
-        val alphaInt = (clip.opacity * 255).toInt().coerceIn(0, 255)
+        val alphaInt = (eval.opacity * 255).toInt().coerceIn(0, 255)
 
         when (clip.type) {
             LayerType.IMAGE -> {
@@ -192,19 +200,30 @@ object BitmapOverlayRenderer {
             }
             LayerType.SHAPE -> {
                 val size = minOf(w, h) * 0.36f
-                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = clip.fillColorArgb.toInt()
-                    alpha = alphaInt
-                    style = Paint.Style.FILL
+                val path = buildShapePath(clip.shapeType, size, clip.cornerRadius)
+                if (clip.fillMode != FillMode.NO_FILL) {
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        alpha = alphaInt
+                        style = Paint.Style.FILL
+                        if (clip.fillMode == FillMode.GRADIENT) {
+                            shader = LinearGradient(
+                                -size / 2f, -size / 2f, size / 2f, size / 2f,
+                                eval.fillColorArgb.toInt(),
+                                clip.gradientEndColorArgb.toInt(),
+                                Shader.TileMode.CLAMP
+                            )
+                        } else {
+                            color = eval.fillColorArgb.toInt()
+                        }
+                    }
+                    canvas.drawPath(path, paint)
                 }
-                val path = buildShapePath(clip.shapeType, size)
-                canvas.drawPath(path, paint)
-                if (clip.borderWidth > 0f) {
+                if (clip.borderWidth > 0f || clip.fillMode == FillMode.NO_FILL) {
                     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = clip.borderColorArgb.toInt()
                         alpha = alphaInt
                         style = Paint.Style.STROKE
-                        strokeWidth = clip.borderWidth * (w / 360f)
+                        strokeWidth = (if (clip.borderWidth > 0f) clip.borderWidth else 2f) * (w / 360f)
                     }
                     canvas.drawPath(path, strokePaint)
                 }
@@ -247,15 +266,23 @@ object BitmapOverlayRenderer {
         canvas.restore()
     }
 
-    private fun buildShapePath(type: ShapeType, size: Float): Path {
+    private fun buildShapePath(type: ShapeType, size: Float, cornerRadiusDp: Float = 0f): Path {
         val half = size / 2f
+        val cr = (cornerRadiusDp / 48f) * half
         val path = Path()
         when (type) {
+            ShapeType.SQUARE -> {
+                if (cr > 1f) {
+                    path.addRoundRect(RectF(-half, -half, half, half), cr, cr, Path.Direction.CW)
+                } else {
+                    path.addRect(-half, -half, half, half, Path.Direction.CW)
+                }
+            }
             ShapeType.RECTANGLE -> path.addRect(-half, -half * 0.7f, half, half * 0.7f, Path.Direction.CW)
             ShapeType.ROUNDED_RECT -> path.addRoundRect(
                 RectF(-half, -half * 0.75f, half, half * 0.75f),
-                size * 0.16f,
-                size * 0.16f,
+                maxOf(size * 0.16f, cr),
+                maxOf(size * 0.16f, cr),
                 Path.Direction.CW
             )
             ShapeType.CIRCLE -> path.addCircle(0f, 0f, half, Path.Direction.CW)
